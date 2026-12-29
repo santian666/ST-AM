@@ -7,6 +7,7 @@ import (
 
 	"fymuse/internal/env"
 	"fymuse/internal/store"
+	"fymuse/internal/updater"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -359,5 +360,47 @@ func TestSettingsPageSingleScreenAlignmentAndEnvironmentPersistence(t *testing.T
 	}
 	if len(hwSet) < 10 {
 		t.Fatalf("expected diverse randomized hardware summaries across 15 batch accounts, got only %d unique", len(hwSet))
+	}
+
+	// 校验检测到 GitHub 新版本时：前台「设置」按钮红点角标、顶栏新版提醒胶囊与设置页「立即更新」按钮完整联动且零重叠
+	app.activeTab.Set(TabWorkspace)
+	app.updStatus.Set(updater.Status{
+		CurrentVersion: "0.0.2",
+		LatestVersion:  "0.0.9",
+		SummaryNote:    "新增 GitHub 自动检测更新与覆盖升级",
+		HasUpdate:      true,
+		CheckedAt:      1798567000,
+	})
+	tt.Frame()
+
+	if _, okDot := tt.Find("设置新版本红点"); !okDot {
+		t.Fatalf("expected red update badge dot on foreground Settings button when HasUpdate=true")
+	}
+	topPill, okPill := tt.Find("顶栏新版本提醒")
+	if !okPill {
+		t.Fatalf("expected topbar new-version notification pill when HasUpdate=true")
+	}
+	assignBtn, okAssign := tt.Find("自动分配代理 IP")
+	if okAssign && topPill.X+topPill.W > assignBtn.X {
+		t.Fatalf("topbar update pill overlaps '分配 IP' button: pillEnd=%.1f assignX=%.1f", topPill.X+topPill.W, assignBtn.X)
+	}
+
+	// 点击顶栏提醒胶囊直达「设置」页，验证「检查更新」与「立即更新 v0.0.9」按钮不重叠且整页仍在单屏内
+	tt.Click("顶栏新版本提醒")
+	tt.Frame()
+	if app.activeTab.Peek() != TabSettings {
+		t.Fatalf("clicking topbar update pill should navigate to Settings tab")
+	}
+	chkBtn, okChk := tt.Find("检查更新按钮")
+	updBtn, okUpd := tt.Find("立即更新按钮")
+	if !okChk || !okUpd {
+		t.Fatalf("missing update buttons in Settings card: check=%v update=%v", okChk, okUpd)
+	}
+	if chkBtn.X+chkBtn.W > updBtn.X {
+		t.Fatalf("check and apply update buttons overlap: chkEnd=%.1f updX=%.1f", chkBtn.X+chkBtn.W, updBtn.X)
+	}
+	lastAfterUpd, okLast2 := tt.Find("关闭最小化到托盘")
+	if !okLast2 || lastAfterUpd.Y+lastAfterUpd.H > 790 {
+		t.Fatalf("settings bottom row overflows single 793px viewport after adding update card: ok=%v bottom=%.1f", okLast2, lastAfterUpd.Y+lastAfterUpd.H)
 	}
 }

@@ -305,6 +305,105 @@ func (a *AppUI) renderGlobalSettingsStage() {
 					ui.Text("所有修改自动保存并即时热更新到环境").Style(descStyle)
 				})
 
+				// 零、软件版本与 GitHub 在线更新（自动检测新版提示 + 一键下载覆盖旧版）
+				ui.Dynamic(func() {
+					us := a.updStatus.Get()
+					updCardBd := tk.Border
+					if us.HasUpdate {
+						updCardBd = tk.PrimarySoftBd
+					}
+					ui.Row().Label("软件版本更新卡片").Style(
+						s.Direction(s.Horizontal),
+						s.Align(s.Center),
+						s.Padding(10, 18),
+						s.Gap(14),
+						s.Radius(11),
+						s.Background(tk.CardBg),
+						s.BorderWidth(1),
+						s.BorderColor(updCardBd),
+						s.AlignSelf(s.Stretch),
+						cardRestingShadow,
+					).Children(func() {
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8)).Children(func() {
+								ui.Box().Style(s.Width(3.5), s.Height(14), s.Radius(2), s.Background(tk.Primary), s.NoShrink(true))
+								ui.Text(fmt.Sprintf("软件版本与在线更新 · v%s", us.CurrentVersion)).Style(s.FontSize(13.5), s.FontWeight(s.Bold), s.NoWrap(true))
+								switch {
+								case us.ReadyRestart:
+									renderSoftPill("覆盖完成，正在重启…", "", tk.SuccessBg, tk.SuccessTxt)
+								case us.Downloading:
+									renderSoftPill(fmt.Sprintf("下载更新中 %d%%", us.DownloadPct), "", tk.PrimarySoftBg, tk.Primary)
+								case us.Checking:
+									renderSoftPill("正在检测 GitHub…", "", tk.PrimarySoftBg, tk.Primary)
+								case us.HasUpdate && us.LatestVersion != "":
+									renderSoftPill("发现新版本 v"+us.LatestVersion, "", tk.WarnBg, tk.WarnTxt)
+								case us.ErrText != "":
+									renderSoftPill("检测失败", us.ErrText, tk.DangerBg, tk.DangerTxt)
+								case us.CheckedAt > 0:
+									renderSoftPill("已是最新版本", "", tk.SuccessBg, tk.SuccessTxt)
+								default:
+									renderSoftPill("自动检测已开启", "", tk.ChipBg, tk.ChipTxt)
+								}
+							})
+
+							switch {
+							case us.Downloading:
+								ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
+									pct := float32(us.DownloadPct)
+									if pct < 4 {
+										pct = 4
+									} else if pct > 100 {
+										pct = 100
+									}
+									ui.Row().Style(s.Width(160), s.Height(5), s.Radius(3), s.Background(tk.TrackBg), s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
+										ui.Box().Style(s.Width(160*pct/100), s.Height(5), s.Radius(3), s.Background(tk.Primary), s.NoShrink(true))
+									})
+									if us.TotalMB > 0 {
+										ui.Text(fmt.Sprintf("已下载 %.1f / %.1f MB，校验通过后自动覆盖旧版并重启（数据完整保留）", us.DownloadedMB, us.TotalMB)).Style(descStyle)
+									} else {
+										ui.Text("正在流式下载更新包，校验通过后自动覆盖旧版并重启…").Style(descStyle)
+									}
+								})
+							case us.ErrText != "":
+								ui.Text(us.ErrText).Style(s.FontSize(11.5), s.TextColor(tk.DangerTxt), s.SingleLine(true))
+							case us.HasUpdate && us.LatestVersion != "":
+								note := fmt.Sprintf("检测到 GitHub 最新正式版 v%s，点击右侧「立即更新」自动下载覆盖旧版并保留全部账号与代理数据", us.LatestVersion)
+								if us.SummaryNote != "" {
+									note = fmt.Sprintf("新版本 v%s：%s（点击右侧自动下载覆盖升级，原有数据完整保留）", us.LatestVersion, us.SummaryNote)
+								}
+								ui.Text(note).Style(descStyle)
+							default:
+								ui.Text("自动从 GitHub (santian666/ST-AM) 检测新版本，覆盖升级完整保留本地全部账号与代理池数据").Style(descStyle)
+							}
+						})
+
+						ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
+							ui.Button(func() string {
+								if us.Checking {
+									return "检测中…"
+								}
+								return "检查更新"
+							}).Label("检查更新按钮").Disabled(us.Checking || us.Downloading || us.ReadyRestart).OnClick(func() {
+								a.triggerManualUpdateCheck()
+							})
+
+							if us.HasUpdate || us.Downloading || us.ReadyRestart {
+								btnLbl := "立即更新"
+								if us.Downloading {
+									btnLbl = fmt.Sprintf("下载中 %d%%", us.DownloadPct)
+								} else if us.ReadyRestart {
+									btnLbl = "正在重启…"
+								} else if us.LatestVersion != "" {
+									btnLbl = "立即更新 v" + us.LatestVersion
+								}
+								ui.PrimaryButton(btnLbl).Label("立即更新按钮").Disabled(us.Downloading || us.ReadyRestart).OnClick(func() {
+									a.triggerOneClickSelfUpdate()
+								})
+							}
+						})
+					})
+				})
+
 				// 一、真实指纹环境与防泄漏（新内核环境配置）
 				ui.Column().Style(cardStyle).Children(func() {
 					renderSettingsSectionHeader("真实指纹环境与防泄漏", "Chromium 内核级模拟已启用", tk)

@@ -57,6 +57,10 @@ func main() {
 	appUI := uiapp.NewAppUI(st, meta.Version)
 	var mainWin *mygo.Window
 	var quitting atomic.Bool
+	appUI.BindQuitHandler(func() {
+		quitting.Store(true)
+		mygo.App.Quit()
+	})
 
 	mygo.App.OnSecondInstance(func(_ []string, _ string) {
 		if mainWin != nil {

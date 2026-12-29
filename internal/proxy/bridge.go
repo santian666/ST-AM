@@ -724,6 +724,19 @@ func buildUpstreamTransport(p store.ProxyItem, uid, seed string, timeout time.Du
 	return tr
 }
 
+// NewUpstreamHTTPClient 创建经由指定代理节点（或直连）访问外网的独立 HTTP 客户端，供自动更新器在直连受阻时复用代理池下载
+func NewUpstreamHTTPClient(p store.ProxyItem, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	tr := buildPooledTransport(p, "updater", "upd01", p.Host != "" && p.Port > 0)
+	tr.ResponseHeaderTimeout = 15 * time.Second
+	return &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+	}
+}
+
 // ProbeExitIP 检测代理或环境当前的真实出口 IP、国家、城市、IANA 时区、经纬度坐标及连通延迟
 func ProbeExitIP(ctx context.Context, p store.ProxyItem, envUID, sessionSeed string) (ProbeResult, error) {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)

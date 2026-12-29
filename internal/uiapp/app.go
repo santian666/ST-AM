@@ -14,6 +14,7 @@ import (
 	"fymuse/internal/proxy"
 	"fymuse/internal/store"
 	"fymuse/internal/sys"
+	"fymuse/internal/updater"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -56,8 +57,10 @@ type stageViewState struct {
 type AppUI struct {
 	st      *store.Store
 	envMgr  *env.Manager
+	updSvc  *updater.Service
 	mainWin *mygo.Window
 	version string
+	quitFn  func()
 
 	uiCtxMu sync.RWMutex
 	uiCtx   *ui.Context
@@ -79,6 +82,7 @@ type AppUI struct {
 	sessionTick      *ui.Signal[int]
 	activeStageSig   *ui.Signal[stageViewState]
 	bgViewsSig       *ui.Signal[[]*mygo.WebView]
+	updStatus        *ui.Signal[updater.Status]
 
 	// 平台导航导轨信号
 	selectedPlatID *ui.Signal[string]
@@ -159,6 +163,14 @@ func NewAppUI(st *store.Store, version string) *AppUI {
 	a.sessionTick = ui.NewSignal(0)
 	a.activeStageSig = ui.NewSignal(stageViewState{})
 	a.bgViewsSig = ui.NewSignalFunc([]*mygo.WebView{}, slices.Equal)
+	a.updStatus = ui.NewSignal(updater.Status{CurrentVersion: updater.NormalizeVersion(version)})
+	a.updSvc = updater.NewService(st, version, func(ust updater.Status) {
+		a.postUI(func() {
+			a.updStatus.Set(ust)
+		})
+	}, func() {
+		a.requestAppQuitForUpdate()
+	})
 
 	a.selectedPlatID = ui.NewSignal(store.DefaultPlatform)
 	a.enabledPlats = ui.NewSignalFunc([]store.Platform{}, slices.Equal)
@@ -244,6 +256,9 @@ func (a *AppUI) BindWindow(w *mygo.Window) {
 	a.syncWindowButtonsTheme(a.darkTheme.Peek())
 	go a.syncWindowFrame(a.darkTheme.Peek())
 	a.envMgr.BindWindow(w)
+	a.updSvc.StartAutoCheckLoop(func(info updater.ReleaseInfo) {
+		a.toast(fmt.Sprintf("发现新版本 v%s，点击左下角「设置」即可一键下载覆盖更新", info.Version))
+	})
 	dpiScale := sys.WindowDPIScale(w.NativeHandle())
 	winW, _ := w.ContentSize()
 	if winW <= 200 {
@@ -268,8 +283,59 @@ func (a *AppUI) ShouldMinimizeToTray() bool {
 	return a.st.GetGlobalSettings().MinimizeToTray
 }
 
+func (a *AppUI) BindQuitHandler(fn func()) {
+	a.quitFn = fn
+}
+
+func (a *AppUI) requestAppQuitForUpdate() {
+	a.postUI(func() {
+		if a.quitFn != nil {
+			a.quitFn()
+		}
+	})
+}
+
+func (a *AppUI) triggerManualUpdateCheck() {
+	if a.updSvc == nil {
+		return
+	}
+	go func() {
+		info, err := a.updSvc.CheckLatest(true)
+		if err != nil {
+			a.toast("检测更新失败: " + err.Error())
+			return
+		}
+		if info.HasUpdate {
+			a.toast(fmt.Sprintf("发现新版本 v%s，可点击「立即更新」自动下载覆盖旧版", info.Version))
+		} else {
+			a.toast(fmt.Sprintf("当前 v%s 已是 GitHub 最新正式版本", a.updSvc.Snapshot().CurrentVersion))
+		}
+	}()
+}
+
+func (a *AppUI) triggerOneClickSelfUpdate() {
+	if a.updSvc == nil {
+		return
+	}
+	snap := a.updSvc.Snapshot()
+	if snap.Downloading {
+		return
+	}
+	a.toast(fmt.Sprintf("开始后台下载新版本 v%s，完成后将自动覆盖旧版并重启…", snap.LatestVersion))
+	a.updSvc.StartDownloadAndApply(func(err error) {
+		if err != nil {
+			a.toast("自动更新失败: " + err.Error())
+			return
+		}
+		a.toast("新版本覆盖完成，正在自动重启…")
+	})
+}
+
 func (a *AppUI) Shutdown() {
 	sys.SetPreventSleep(false)
+	if a.updSvc != nil {
+		a.updSvc.Stop()
+	}
 	if a.envMgr != nil {
 		a.envMgr.StopAll()
 	}
@@ -1047,8 +1113,39 @@ func (a *AppUI) renderTopbar() {
 
 		ui.Spacer()
 
-		// 右侧：统一无边框轻幽灵按钮（与透明叠加的 Win11 原生精细最小化/最大化/关闭字形融为一体）
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.End), s.Gap(4), s.NoShrink(true)).Children(func() {
+		// 右侧：有新版本时醒目展示可点击升级胶囊 + 统一轻幽灵操作按钮
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.End), s.Gap(6), s.NoShrink(true)).Children(func() {
+			ui.Show(func() bool { return a.updStatus.Get().HasUpdate }, func() {
+				ui.Row().Style(
+					s.Direction(s.Horizontal),
+					s.Align(s.Center),
+					s.Height(25),
+					s.Padding(0, 10),
+					s.Gap(5),
+					s.Radius(99),
+					s.Cursor(s.CursorPointer),
+					s.NoShrink(true),
+					s.Dynamic(func() s.Attr {
+						tk := themeTokens(a.darkTheme.Get())
+						return s.Of(
+							s.Background(tk.WarnBg),
+							s.TextColor(tk.WarnTxt),
+						)
+					}),
+				).Label("顶栏新版本提醒").Tooltip("检测到 GitHub 新版本，点击前往设置一键下载覆盖更新").OnClick(func() {
+					a.syncSettingsFormFromStore()
+					a.activeTab.Set(TabSettings)
+				}).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Hex("#EF4444")), s.NoShrink(true))
+					ui.Text(func() string {
+						v := a.updStatus.Get().LatestVersion
+						if v != "" {
+							return "发现新版 v" + v
+						}
+						return "发现新版本"
+					}).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.NoWrap(true))
+				})
+			})
 			ui.Row().Style(
 				s.Direction(s.Horizontal),
 				s.Align(s.Center),
@@ -1195,13 +1292,19 @@ func (a *AppUI) renderPlatformRail() {
 			ui.Icon(IconPlus).Style(styleIcon16)
 		})
 
-		ui.Column().Style(styleRailGhostBtn, s.Dynamic(func() s.Attr {
+		ui.Column().Style(styleRailGhostBtn, s.Position(s.Relative), s.Dynamic(func() s.Attr {
 			tk := themeTokens(a.darkTheme.Get())
 			if a.activeTab.Get() == TabSettings {
 				return s.Of(s.Background(tk.RailActiveBg), s.TextColor(tk.Primary))
 			}
 			return s.Hover(s.Background(tk.RailHover), s.TextColor(s.Palette.Text))
-		})).Label("设置").Tooltip("设置").OnClick(func() {
+		})).Label("设置").Tooltip(func() string {
+			us := a.updStatus.Get()
+			if us.HasUpdate && us.LatestVersion != "" {
+				return fmt.Sprintf("设置（发现新版本 v%s，点击一键更新）", us.LatestVersion)
+			}
+			return "设置"
+		}).OnClick(func() {
 			if a.activeTab.Peek() == TabSettings {
 				a.activeTab.Set(TabWorkspace)
 				return
@@ -1210,6 +1313,22 @@ func (a *AppUI) renderPlatformRail() {
 			a.activeTab.Set(TabSettings)
 		}).Children(func() {
 			ui.Icon(IconGear).Style(styleIcon16)
+			// 前台「设置」按钮右上角红点新版本角标提示
+			ui.Show(func() bool { return a.updStatus.Get().HasUpdate }, func() {
+				ui.Box().Label("设置新版本红点").Style(
+					s.Position(s.Absolute),
+					s.Top(4),
+					s.Right(4),
+					s.Width(8.5),
+					s.Height(8.5),
+					s.Radius(4.5),
+					s.Background(s.Hex("#EF4444")),
+					s.BorderWidth(1.5),
+					s.Dynamic(func() s.Attr {
+						return s.BorderColor(themeTokens(a.darkTheme.Get()).RailBg)
+					}),
+				)
+			})
 		})
 	})
 }
