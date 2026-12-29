@@ -1,0 +1,11 @@
+# 运行时用户数据库与隔离浏览器缓存目录（严禁提交本地账号/Cookie/代理隐私数据）
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# 本地编译二进制与打包输出目录（通过 GitHub Releases 发布）
+/*.exe
+/dist/
+*.test
+*.out
