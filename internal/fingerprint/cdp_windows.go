@@ -235,3 +235,29 @@ func ApplyCDPEmulationAndLoad(wv *mygo.WebView, p Profile, initialURL string) {
 func ApplyCDPEmulation(wv *mygo.WebView, p Profile) {
 	ApplyCDPEmulationAndLoad(wv, p, "")
 }
+
+// EvalWithUserGesture 通过 Chromium 原生 CDP Runtime.evaluate (userGesture=true) 触发需要真实用户手势激活的页面控件（如未实现拖拽站点的 <input type="file"> 兜底选择）
+func EvalWithUserGesture(wv *mygo.WebView, expression string) {
+	if wv == nil || wv.IsDestroyed() || expression == "" {
+		return
+	}
+	payload, err := json.Marshal(struct {
+		Expression  string `json:"expression"`
+		UserGesture bool   `json:"userGesture"`
+	}{
+		Expression:  expression,
+		UserGesture: true,
+	})
+	if err != nil {
+		return
+	}
+	pStr := string(payload)
+	mygo.RunOnMain(func() {
+		if wv.IsDestroyed() {
+			return
+		}
+		if ptr := wv.Page().NativeHandle(); ptr != 0 {
+			callWebView2CDPOnMain(ptr, "Runtime.evaluate", pStr)
+		}
+	})
+}

@@ -68,6 +68,7 @@ type Manager struct {
 	onChange     func()
 	onProgress   func()
 	onStageReady func(accountID int64)
+	onNotice     func(msg string)
 
 	wvSpawnMu      sync.Mutex
 	lastWVSpawnAt  time.Time
@@ -792,6 +793,7 @@ func (m *Manager) initSessionHolder(accountID int64, holder *AccountSession) (*A
 		m.failSession(accountID, holder, msg)
 		return nil, errors.New(msg)
 	}
+	m.wireSessionInteractions(accountID, *acc, entryURL, cookieDomains, fp, preloadJS, win, wv)
 
 	var initZoomOnce sync.Once
 	wv.Page().OnDOMReady(func() {

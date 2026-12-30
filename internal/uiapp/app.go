@@ -136,6 +136,7 @@ func NewAppUI(st *store.Store, version string) *AppUI {
 	}
 	a.envMgr = env.NewManager(st, a.PostReloadAll)
 	a.envMgr.SetFastCallbacks(a.PostProgressRefresh, a.onAccountWebViewReady)
+	a.envMgr.SetNoticeCallback(a.toast)
 
 	// 首次运行自动探测低配电脑（<=8GB 内存或 <=4 线程 CPU），自动启用省内存流畅模式并调优安全并发与保活数
 	if st.GetSetting("low_spec_probed_v1", "") == "" {
@@ -256,6 +257,18 @@ func (a *AppUI) BindWindow(w *mygo.Window) {
 	a.syncWindowButtonsTheme(a.darkTheme.Peek())
 	go a.syncWindowFrame(a.darkTheme.Peek())
 	a.envMgr.BindWindow(w)
+	w.OnFileDrop(func(e *mygo.FileDropEvent) {
+		if e == nil || len(e.Paths) == 0 || a.activeTab.Peek() != TabWorkspace || a.hasOpenModalDialog() {
+			return
+		}
+		stageLeft := int(50 + a.sidebarWidth.Peek())
+		if e.X < stageLeft || e.Y < 76 {
+			return
+		}
+		if curID := a.activeAccID.Peek(); curID > 0 {
+			a.envMgr.HandleStageFileDrop(curID, e.Paths)
+		}
+	})
 	a.updSvc.StartAutoCheckLoop(func(info updater.ReleaseInfo) {
 		a.toast(fmt.Sprintf("发现新版本 v%s，点击左下角「设置」即可一键下载覆盖更新", info.Version))
 	})
@@ -469,6 +482,11 @@ func (a *AppUI) onAccountWebViewReady(accountID int64) {
 		a.probeMu.Unlock()
 		if a.activeAccID.Peek() == accountID {
 			a.syncActiveStageSignal()
+			if a.activeTab.Peek() == TabWorkspace && !a.hasOpenModalDialog() {
+				if sess := a.envMgr.GetSession(accountID); sess != nil && sess.WebView != nil {
+					sess.WebView.Focus()
+				}
+			}
 		}
 		a.syncBgLoginViewsSignal()
 		a.PostProgressRefresh()
@@ -913,6 +931,22 @@ func (a *AppUI) selectAccount(id int64) {
 	a.envMgr.EnsureWebView(id)
 	a.syncActiveStageSignal()
 	a.syncBgLoginViewsSignal()
+	if !a.hasOpenModalDialog() {
+		if sess := a.envMgr.GetSession(id); sess != nil && sess.WebView != nil {
+			sess.WebView.Focus()
+		}
+	}
+}
+
+func (a *AppUI) hasOpenModalDialog() bool {
+	return a.dlg.platOpen.Peek() ||
+		a.dlg.createOpen.Peek() ||
+		a.dlg.editOpen.Peek() ||
+		a.dlg.cookieOpen.Peek() ||
+		a.dlg.assignOpen.Peek() ||
+		a.dlg.importOpen.Peek() ||
+		a.dlg.groupOpen.Peek() ||
+		a.dlg.delOpen.Peek()
 }
 
 func (a *AppUI) View() {
@@ -927,9 +961,13 @@ func (a *AppUI) View() {
 	})
 	szSig := c.Size()
 	scSig := c.Scale()
-	if initPaneW := computeRightStageWidthDIP(szSig.Peek().Width, a.sidebarWidth.Peek()); initPaneW > 200 {
-		a.effectiveZoomPct.Set(a.envMgr.SetStageViewport(initPaneW, float64(scSig.Peek())))
-	}
+	c.Post(func() {
+		if initPaneW := computeRightStageWidthDIP(szSig.Peek().Width, a.sidebarWidth.Peek()); initPaneW > 200 {
+			if pct := a.envMgr.SetStageViewport(initPaneW, float64(scSig.Peek())); a.effectiveZoomPct.Peek() != pct {
+				a.effectiveZoomPct.Set(pct)
+			}
+		}
+	})
 	ui.Watch(a.sidebarWidth.Get, func(rawW, _ float32) {
 		if snapped := snapSidebarWidthToPixelGrid(rawW); snapped != rawW {
 			a.sidebarWidth.Set(snapped)

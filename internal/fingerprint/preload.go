@@ -103,6 +103,82 @@ const jsFingerprintPreloadFn = `function(cfg){
 			} catch (_) {}
 		}
 
+		// 0. 原生文件/视频/图片拖拽交互无损透传（消除宿主桥在 window 冒泡首顺位抢先 preventDefault 吞掉网页 drop/dragover 的冲突，并在末尾兜底阻止误跳本地 file://）
+		if (typeof Event !== 'undefined' && Event.prototype && typeof Event.prototype.preventDefault === 'function') {
+			var origPD = Event.prototype.preventDefault;
+			var origWinAdd = window.addEventListener;
+			var origWinRem = window.removeEventListener;
+			var pastHostBridge = new WeakSet();
+			var lastDropHandled = false;
+			var lastDropSeq = 0;
+
+			Event.prototype.preventDefault = markNative(function preventDefault() {
+				if ((this.type === 'dragover' || this.type === 'drop') && this.currentTarget === window && this.eventPhase === 3 && !pastHostBridge.has(this)) {
+					return;
+				}
+				if (this.type === 'drop') {
+					lastDropHandled = true;
+				}
+				return origPD.apply(this, arguments);
+			}, 'preventDefault');
+
+			var onCapDropReset = function() {
+				lastDropHandled = false;
+				lastDropSeq++;
+			};
+			var onAfterHostBridge = function(ev) {
+				pastHostBridge.add(ev);
+			};
+			var onTailFileDropGuard = function(ev) {
+				if (!ev || ev.defaultPrevented) return;
+				var dt = ev.dataTransfer;
+				var types = dt && dt.types;
+				if (!types) return;
+				for (var ti = 0; ti < types.length; ti++) {
+					if (types[ti] === 'Files') {
+						origPD.call(ev);
+						break;
+					}
+				}
+			};
+
+			if (typeof origWinAdd === 'function' && typeof origWinRem === 'function') {
+				origWinAdd.call(window, 'drop', onCapDropReset, true);
+				origWinAdd.call(window, 'dragover', onAfterHostBridge, false);
+				origWinAdd.call(window, 'drop', onAfterHostBridge, false);
+				origWinAdd.call(window, 'dragover', onTailFileDropGuard, false);
+				origWinAdd.call(window, 'drop', onTailFileDropGuard, false);
+
+				window.addEventListener = markNative(function addEventListener(type, listener, options) {
+					var ret = origWinAdd.apply(this, arguments);
+					var isCap = options === true || (options && typeof options === 'object' && !!options.capture);
+					if ((type === 'dragover' || type === 'drop') && !isCap && listener !== onTailFileDropGuard && listener !== onAfterHostBridge) {
+						try {
+							origWinRem.call(window, type, onTailFileDropGuard, false);
+							origWinAdd.call(window, type, onTailFileDropGuard, false);
+						} catch (_) {}
+					}
+					return ret;
+				}, 'addEventListener');
+			}
+
+			try {
+				Object.defineProperty(window, '__stQueryDropStatus', {
+					value: function() {
+						var inputs = document.querySelectorAll('input[type="file"]:not([disabled])');
+						return JSON.stringify({
+							handled: lastDropHandled,
+							seq: lastDropSeq,
+							fileInputs: inputs.length
+						});
+					},
+					writable: false,
+					enumerable: false,
+					configurable: true
+				});
+			} catch (_) {}
+		}
+
 		// 1. 去自动化痕迹与每账号独立 CPU 核心数 / 物理内存 / 语言隔离
 		var navProto = (typeof Navigator !== 'undefined' && Navigator.prototype) || Object.getPrototypeOf(navigator);
 		defGetter(navProto, 'webdriver', function() { return false; });
