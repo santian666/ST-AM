@@ -461,17 +461,29 @@ func (s *Service) fetchLatestViaRedirect(cli *http.Client) (ReleaseInfo, error) 
 
 // StartDownloadAndApply 异步下载最新版本安装包/便携包，校验 SHA-256 与 PE 完整性后原地覆盖旧版并自动重启
 func (s *Service) StartDownloadAndApply(onResult func(err error)) {
+	s.CheckAndApplyLatest(nil, nil, onResult)
+}
+
+// CheckAndApplyLatest 仅针对 GitHub 最新正式版（releases/latest）一步完成「检测最新版 → 自动下载 → 校验覆盖 → 自动重启」，省去先检测再点更新两步操作
+func (s *Service) CheckAndApplyLatest(
+	onAlreadyLatest func(curVer string),
+	onStartingDownload func(latestVer string),
+	onResult func(err error),
+) {
 	s.mu.Lock()
-	if s.status.Downloading {
+	if s.status.Checking || s.status.Downloading {
 		s.mu.Unlock()
 		return
 	}
 	info := s.latest
+	curVer := s.currentVer
 	s.mu.Unlock()
 
 	go func() {
 		var rel ReleaseInfo
-		if info == nil || !info.HasUpdate || info.BestAsset.DownloadURL == "" {
+		if info != nil && info.HasUpdate && info.BestAsset.DownloadURL != "" {
+			rel = *info
+		} else {
 			checked, err := s.CheckLatest(true)
 			if err != nil {
 				if onResult != nil {
@@ -480,14 +492,16 @@ func (s *Service) StartDownloadAndApply(onResult func(err error)) {
 				return
 			}
 			if !checked.HasUpdate {
-				if onResult != nil {
-					onResult(errors.New("当前已是最新版本"))
+				if onAlreadyLatest != nil {
+					onAlreadyLatest(curVer)
 				}
 				return
 			}
 			rel = checked
-		} else {
-			rel = *info
+		}
+
+		if onStartingDownload != nil {
+			onStartingDownload(rel.Version)
 		}
 
 		exePath, err := os.Executable()

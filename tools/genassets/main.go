@@ -245,7 +245,7 @@ func buildICO(sizes []int, pngs [][]byte) []byte {
 func buildWin64Syso(sizes []int, pngs [][]byte) []byte {
 	manifest := []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-  <assemblyIdentity type="win32" name="STMultiAccount.App" version="0.0.4.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="STMultiAccount.App" version="0.0.5.0" processorArchitecture="amd64"/>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

@@ -367,36 +367,35 @@ func (a *AppUI) renderGlobalSettingsStage() {
 							case us.ErrText != "":
 								ui.Text(us.ErrText).Style(s.FontSize(11.5), s.TextColor(tk.DangerTxt), s.SingleLine(true))
 							case us.HasUpdate && us.LatestVersion != "":
-								note := fmt.Sprintf("检测到 GitHub 最新正式版 v%s，点击右侧「立即更新」自动下载覆盖旧版并保留全部账号与代理数据", us.LatestVersion)
+								note := fmt.Sprintf("已检测到 GitHub 最新版 v%s，点击右侧「立即更新」直接自动下载覆盖旧版（原有账号与代理数据完整保留）", us.LatestVersion)
 								if us.SummaryNote != "" {
-									note = fmt.Sprintf("新版本 v%s：%s（点击右侧自动下载覆盖升级，原有数据完整保留）", us.LatestVersion, us.SummaryNote)
+									note = fmt.Sprintf("最新版 v%s：%s（点击右侧直接下载覆盖升级，原有数据完整保留）", us.LatestVersion, us.SummaryNote)
 								}
 								ui.Text(note).Style(descStyle)
 							default:
-								ui.Text("自动从 GitHub (santian666/ST-AM) 检测新版本，覆盖升级完整保留本地全部账号与代理池数据").Style(descStyle)
+								ui.Text("仅自动检测并升级至 GitHub 最新正式版，点击「一键更新」若发现新版将直接自动下载覆盖旧版并保留全部数据").Style(descStyle)
 							}
 						})
 
 						ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(8), s.NoShrink(true)).Children(func() {
-							ui.Button(func() string {
-								if us.Checking {
-									return "检测中…"
-								}
-								return "检查更新"
-							}).Label("检查更新按钮").Disabled(us.Checking || us.Downloading || us.ReadyRestart).OnClick(func() {
-								a.triggerManualUpdateCheck()
-							})
-
+							busy := us.Checking || us.Downloading || us.ReadyRestart
+							btnLbl := "一键更新"
+							switch {
+							case us.ReadyRestart:
+								btnLbl = "正在重启…"
+							case us.Downloading:
+								btnLbl = fmt.Sprintf("下载中 %d%%", us.DownloadPct)
+							case us.Checking:
+								btnLbl = "检测最新版…"
+							case us.HasUpdate && us.LatestVersion != "":
+								btnLbl = "立即更新 v" + us.LatestVersion
+							}
 							if us.HasUpdate || us.Downloading || us.ReadyRestart {
-								btnLbl := "立即更新"
-								if us.Downloading {
-									btnLbl = fmt.Sprintf("下载中 %d%%", us.DownloadPct)
-								} else if us.ReadyRestart {
-									btnLbl = "正在重启…"
-								} else if us.LatestVersion != "" {
-									btnLbl = "立即更新 v" + us.LatestVersion
-								}
-								ui.PrimaryButton(btnLbl).Label("立即更新按钮").Disabled(us.Downloading || us.ReadyRestart).OnClick(func() {
+								ui.PrimaryButton(btnLbl).Label("立即更新按钮").Disabled(busy).OnClick(func() {
+									a.triggerOneClickSelfUpdate()
+								})
+							} else {
+								ui.Button(btnLbl).Label("立即更新按钮").Disabled(busy).OnClick(func() {
 									a.triggerOneClickSelfUpdate()
 								})
 							}

@@ -385,19 +385,17 @@ func TestSettingsPageSingleScreenAlignmentAndEnvironmentPersistence(t *testing.T
 		t.Fatalf("topbar update pill overlaps '分配 IP' button: pillEnd=%.1f assignX=%.1f", topPill.X+topPill.W, assignBtn.X)
 	}
 
-	// 点击顶栏提醒胶囊直达「设置」页，验证「检查更新」与「立即更新 v0.0.9」按钮不重叠且整页仍在单屏内
+	// 点击顶栏提醒胶囊直达「设置」页，验证已收敛为单一「立即更新 v0.0.9」一键主入口（无两步冗余按钮）且整页仍在单屏内
 	tt.Click("顶栏新版本提醒")
 	tt.Frame()
 	if app.activeTab.Peek() != TabSettings {
 		t.Fatalf("clicking topbar update pill should navigate to Settings tab")
 	}
-	chkBtn, okChk := tt.Find("检查更新按钮")
-	updBtn, okUpd := tt.Find("立即更新按钮")
-	if !okChk || !okUpd {
-		t.Fatalf("missing update buttons in Settings card: check=%v update=%v", okChk, okUpd)
+	if _, okOldTwoStep := tt.Find("检查更新按钮"); okOldTwoStep {
+		t.Fatalf("redundant two-step check button should be removed in favor of single-step update button")
 	}
-	if chkBtn.X+chkBtn.W > updBtn.X {
-		t.Fatalf("check and apply update buttons overlap: chkEnd=%.1f updX=%.1f", chkBtn.X+chkBtn.W, updBtn.X)
+	if _, okUpd := tt.Find("立即更新按钮"); !okUpd {
+		t.Fatalf("missing single-step update button in Settings card")
 	}
 	lastAfterUpd, okLast2 := tt.Find("关闭最小化到托盘")
 	if !okLast2 || lastAfterUpd.Y+lastAfterUpd.H > 790 {

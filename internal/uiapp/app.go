@@ -308,40 +308,29 @@ func (a *AppUI) requestAppQuitForUpdate() {
 	})
 }
 
-func (a *AppUI) triggerManualUpdateCheck() {
-	if a.updSvc == nil {
-		return
-	}
-	go func() {
-		info, err := a.updSvc.CheckLatest(true)
-		if err != nil {
-			a.toast("检测更新失败: " + err.Error())
-			return
-		}
-		if info.HasUpdate {
-			a.toast(fmt.Sprintf("发现新版本 v%s，可点击「立即更新」自动下载覆盖旧版", info.Version))
-		} else {
-			a.toast(fmt.Sprintf("当前 v%s 已是 GitHub 最新正式版本", a.updSvc.Snapshot().CurrentVersion))
-		}
-	}()
-}
-
 func (a *AppUI) triggerOneClickSelfUpdate() {
 	if a.updSvc == nil {
 		return
 	}
 	snap := a.updSvc.Snapshot()
-	if snap.Downloading {
+	if snap.Checking || snap.Downloading || snap.ReadyRestart {
 		return
 	}
-	a.toast(fmt.Sprintf("开始后台下载新版本 v%s，完成后将自动覆盖旧版并重启…", snap.LatestVersion))
-	a.updSvc.StartDownloadAndApply(func(err error) {
-		if err != nil {
-			a.toast("自动更新失败: " + err.Error())
-			return
-		}
-		a.toast("新版本覆盖完成，正在自动重启…")
-	})
+	a.updSvc.CheckAndApplyLatest(
+		func(curVer string) {
+			a.toast(fmt.Sprintf("当前 v%s 已是 GitHub 最新正式版本", curVer))
+		},
+		func(latestVer string) {
+			a.toast(fmt.Sprintf("开始下载最新版 v%s，完成后将自动覆盖旧版并重启…", latestVer))
+		},
+		func(err error) {
+			if err != nil {
+				a.toast("自动更新失败: " + err.Error())
+				return
+			}
+			a.toast("最新版覆盖完成，正在自动重启…")
+		},
+	)
 }
 
 func (a *AppUI) Shutdown() {
@@ -1170,17 +1159,20 @@ func (a *AppUI) renderTopbar() {
 							s.TextColor(tk.WarnTxt),
 						)
 					}),
-				).Label("顶栏新版本提醒").Tooltip("检测到 GitHub 新版本，点击前往设置一键下载覆盖更新").OnClick(func() {
+				).Label("顶栏新版本提醒").Tooltip("检测到 GitHub 最新版本，点击直接下载覆盖更新").OnClick(func() {
 					a.syncSettingsFormFromStore()
 					a.activeTab.Set(TabSettings)
+					if a.mainWin != nil {
+						a.triggerOneClickSelfUpdate()
+					}
 				}).Children(func() {
 					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Hex("#EF4444")), s.NoShrink(true))
 					ui.Text(func() string {
 						v := a.updStatus.Get().LatestVersion
 						if v != "" {
-							return "发现新版 v" + v
+							return "发现新版 v" + v + " · 更新"
 						}
-						return "发现新版本"
+						return "发现新版 · 更新"
 					}).Style(s.FontSize(11.5), s.FontWeight(s.Semibold), s.NoWrap(true))
 				})
 			})

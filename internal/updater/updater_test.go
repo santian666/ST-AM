@@ -148,4 +148,18 @@ func TestCheckDownloadVerifyAndAtomicOverwritePreservingData(t *testing.T) {
 	if !bytes.Equal(stillClean, newExeBytes) {
 		t.Fatalf("failed update must NEVER corrupt existing executable!")
 	}
+
+	// 验证一步式 CheckAndApplyLatest：当本地已是最新版 (0.0.9 == v0.0.9) 时，直接回调 onAlreadyLatest 提示，不重复下载
+	svcLatest := NewService(nil, "0.0.9", nil, nil)
+	svcLatest.apiBaseURL = srv.URL
+	svcLatest.webBaseURL = srv.URL
+	alreadyCh := make(chan string, 1)
+	svcLatest.CheckAndApplyLatest(
+		func(curVer string) { alreadyCh <- curVer },
+		func(latestVer string) { t.Errorf("unexpected download start for already-latest version %s", latestVer) },
+		func(err error) { t.Errorf("unexpected error: %v", err) },
+	)
+	if gotVer := <-alreadyCh; gotVer != "0.0.9" {
+		t.Fatalf("expected already-latest callback with 0.0.9, got %q", gotVer)
+	}
 }

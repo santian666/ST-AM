@@ -6,7 +6,7 @@ ManifestDPIAware true
 
 !define APP_NAME "ST多账号管理"
 !define APP_DIR_KEY "STMultiAccount"
-!define APP_VERSION "0.0.4"
+!define APP_VERSION "0.0.5"
 !define APP_PUBLISHER "ST Studio"
 !define APP_EXE "ST多账号管理.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_DIR_KEY}"
