@@ -38,6 +38,9 @@ type dialogsState struct {
 	editName        *ui.Signal[string]
 	editGroup       *ui.Signal[string]
 	editRemark      *ui.Signal[string]
+	editEmail       *ui.Signal[string]
+	editPassword    *ui.Signal[string]
+	editMailURL     *ui.Signal[string]
 	editFpDetail    *ui.Signal[string]
 	editProxyChoice *ui.Signal[string]
 	editProxyOpts   *ui.Signal[[]string]
@@ -92,6 +95,9 @@ func (a *AppUI) initDialogs() {
 		editName:        ui.NewSignal(""),
 		editGroup:       ui.NewSignal(""),
 		editRemark:      ui.NewSignal(""),
+		editEmail:       ui.NewSignal(""),
+		editPassword:    ui.NewSignal(""),
+		editMailURL:     ui.NewSignal(""),
 		editFpDetail:    ui.NewSignal(""),
 		editProxyChoice: ui.NewSignal("直连（不使用代理）"),
 		editProxyOpts:   ui.NewSignalFunc([]string{"直连（不使用代理）"}, nil),
@@ -149,6 +155,9 @@ func (a *AppUI) openEditAccountDialog(acc store.AccountEnv) {
 	a.dlg.editName.Set(acc.Name)
 	a.dlg.editGroup.Set(acc.GroupName)
 	a.dlg.editRemark.Set(acc.Remark)
+	a.dlg.editEmail.Set(acc.LoginEmail)
+	a.dlg.editPassword.Set(acc.LoginPassword)
+	a.dlg.editMailURL.Set(acc.MailAPIURL)
 	a.dlg.editFpDetail.Set(env.BuildFingerprintForAccount(acc, a.st.GetGlobalSettings()).DetailLabel())
 
 	proxies, _ := a.st.ListProxies(store.ProxyFilter{Limit: 5000})
@@ -337,17 +346,28 @@ func (a *AppUI) mountDialogs() {
 			}).Style(s.FontSize(15), s.FontWeight(s.Bold))
 			ui.Spacer()
 			ui.Dynamic(func() {
-				cnt := len(env.ParseAccountInputLines(a.dlg.createCookie.Get()))
+				specs := env.ParseAccountInputLines(a.dlg.createCookie.Get())
+				cnt := len(specs)
 				if cnt > 0 {
-					ui.Text(fmt.Sprintf("已识别 %d 个账号", cnt)).Style(styleAccent12)
+					pwCnt := 0
+					for _, sp := range specs {
+						if sp.Password != "" {
+							pwCnt++
+						}
+					}
+					if pwCnt > 0 {
+						ui.Text(fmt.Sprintf("已识别 %d 个账号（%d 个优先密码登录）", cnt, pwCnt)).Style(styleAccent12)
+					} else {
+						ui.Text(fmt.Sprintf("已识别 %d 个账号", cnt)).Style(styleAccent12)
+					}
 				}
 			})
 		})
 
 		ui.Column().Style(s.Gap(5), s.AlignSelf(s.Stretch)).Children(func() {
-			ui.Text("账号信息（每行一个：邮箱----接码网址，输入几行即新增几个账号）").Style(styleFieldLabel)
+			ui.Text("账号信息（自动识别格式：邮箱----密码----接码网址 / 邮箱----密码 / 邮箱----接码网址，几行即新增几个）").Style(styleFieldLabel)
 			ui.TextArea(a.dlg.createCookie).
-				Placeholder("account01@example.com----http://mail.example.com/api/controller.php?username=account01@example.com&password=xxxx").
+				Placeholder("格式1（密码优先+接码兜底）：account01@example.com----Pass#123456!----https://mail.example.com/a/account01@example.com\n格式2（仅邮箱+密码登录）：account02@example.com----Pass#123456!\n格式3（仅邮箱+接码登录）：account03@example.com----http://mail.example.com/api/controller.php?username=account03@example.com&password=xxxx").
 				Label("账号信息").
 				Style(s.Height(180), s.FontSize(12), s.AlignSelf(s.Stretch))
 		})
@@ -400,7 +420,7 @@ func (a *AppUI) mountDialogs() {
 
 	// 2. 编辑账号与切换代理节点弹窗
 	ui.Dialog(a.dlg.editOpen, func(panel ui.Element) {
-		panel.Style(s.Width(480), s.Gap(10))
+		panel.Style(s.Width(520), s.Gap(10))
 		ui.Text("编辑账号与代理绑定").Style(s.FontSize(15), s.FontWeight(s.Bold))
 
 		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
@@ -412,6 +432,22 @@ func (a *AppUI) mountDialogs() {
 				ui.Text("分组").Style(styleFieldLabel)
 				ui.TextInput(a.dlg.editGroup).Label("分组").Style(s.AlignSelf(s.Stretch), s.MinWidth(0))
 			})
+		})
+
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.AlignSelf(s.Stretch)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Text("登录邮箱").Style(styleFieldLabel)
+				ui.TextInput(a.dlg.editEmail).Placeholder("选填自动登录邮箱").Label("登录邮箱").Style(s.AlignSelf(s.Stretch), s.MinWidth(0))
+			})
+			ui.Column().Style(s.Width(188), s.NoShrink(true), s.Gap(4)).Children(func() {
+				ui.Text("登录密码（优先密码登录）").Style(styleFieldLabel)
+				ui.TextInput(a.dlg.editPassword).Placeholder("选填账号密码").Label("登录密码").Style(s.AlignSelf(s.Stretch), s.MinWidth(0))
+			})
+		})
+
+		ui.Column().Style(styleFieldCol).Children(func() {
+			ui.Text("接码网址（选填，无密码或密码失败时自动接码兜底）").Style(styleFieldLabel)
+			ui.TextInput(a.dlg.editMailURL).Placeholder("支持 https://.../a/邮箱 或传统接码 API 链接").Label("接码网址").Style(s.AlignSelf(s.Stretch), s.MinWidth(0))
 		})
 
 		ui.Column().Style(styleFieldCol).Children(func() {
@@ -645,6 +681,7 @@ func (a *AppUI) submitCreateAccounts(autoLogin bool) {
 
 	var createdIDs []int64
 	var autoLoginIDs []int64
+	pwCount := 0
 
 	for i, sp := range specs {
 		name := ""
@@ -661,9 +698,9 @@ func (a *AppUI) submitCreateAccounts(autoLogin bool) {
 		} else {
 			name = fmt.Sprintf("%s-%02d", plat.ShortName, plat.AccountCount+i+1)
 		}
-		acc, err := a.st.CreateAccountWithMail(
+		acc, err := a.st.CreateAccountWithCredentials(
 			plat.ID, name, grp, rem,
-			sp.Email, sp.MailAPIURL, sp.CookieRaw,
+			sp.Email, sp.Password, sp.MailAPIURL, sp.CookieRaw,
 			store.ProxyModeDirect, 0,
 		)
 		if err != nil {
@@ -671,6 +708,9 @@ func (a *AppUI) submitCreateAccounts(autoLogin bool) {
 			continue
 		}
 		createdIDs = append(createdIDs, acc.ID)
+		if sp.Password != "" {
+			pwCount++
+		}
 		if sp.Email != "" && sp.CookieRaw == "" {
 			autoLoginIDs = append(autoLoginIDs, acc.ID)
 		}
@@ -733,7 +773,11 @@ func (a *AppUI) submitCreateAccounts(autoLogin bool) {
 	if len(autoLoginIDs) > 0 {
 		a.envMgr.StartAutoLogin(autoLoginIDs, firstID)
 		a.reloadAllOnMain()
-		a.toast(fmt.Sprintf("已创建 %d 个账号%s，正在自动填邮并接码登录…", len(createdIDs), assignedMsg))
+		if pwCount > 0 {
+			a.toast(fmt.Sprintf("已创建 %d 个账号%s，正在优先密码登录（失败自动接码兜底）…", len(createdIDs), assignedMsg))
+		} else {
+			a.toast(fmt.Sprintf("已创建 %d 个账号%s，正在自动填邮并接码登录…", len(createdIDs), assignedMsg))
+		}
 		return
 	}
 	a.reloadAllOnMain()
@@ -755,11 +799,14 @@ func (a *AppUI) submitEditAccount() {
 	prevAcc, _ := a.st.GetAccount(a.dlg.editAccID)
 	proxyChanged := prevAcc != nil && prevAcc.ProxyID != proxyID
 
-	err := a.st.UpdateAccount(
+	err := a.st.UpdateAccountWithCredentials(
 		a.dlg.editAccID,
 		a.dlg.editName.Peek(),
 		a.dlg.editGroup.Peek(),
 		a.dlg.editRemark.Peek(),
+		a.dlg.editEmail.Peek(),
+		a.dlg.editPassword.Peek(),
+		a.dlg.editMailURL.Peek(),
 		a.dlg.editOrigCookie,
 		false,
 		mode,

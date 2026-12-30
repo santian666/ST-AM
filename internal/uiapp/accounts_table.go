@@ -99,7 +99,7 @@ func (a *AppUI) renderAccountsManagerStage() {
 								ids := a.selectedManagerAccountIDs()
 								if len(ids) > 0 {
 									a.envMgr.StartAutoLogin(ids, ids[0])
-									a.toast(fmt.Sprintf("已加入 %d 个账号到自动接码登录队列", len(ids)))
+									a.toast(fmt.Sprintf("已加入 %d 个账号到自动登录队列", len(ids)))
 								}
 							})
 							ui.Button("设分组").Style(styleCompactBtn).OnClick(func() {
@@ -280,7 +280,7 @@ func (a *AppUI) renderAccountsManagerStage() {
 										m.Item("检测出口 IP").OnClick(func() { a.probeSingleAccount(target) })
 										m.Item("更换代理 IP").OnClick(func() { a.rotateOrRebindIP(target) })
 										if target.LoginEmail != "" {
-											m.Item("自动接码登录").OnClick(func() {
+											m.Item("自动登录").OnClick(func() {
 												a.envMgr.StartAutoLogin([]int64{target.ID}, target.ID)
 											})
 										}

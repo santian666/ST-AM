@@ -189,6 +189,7 @@ type AccountEnv struct {
 	AuthState      string // unauthenticated | authenticated
 	LoginIdentity  string // 登录成功后同步的邮箱/用户名
 	LoginEmail     string // 自动登录绑定邮箱
+	LoginPassword  string // 自动登录密码（优先使用密码登录，失败再走接码兜底）
 	MailAPIURL     string // 自动接收验证码的邮箱 API 链接
 	QuotaSummary   string // 套餐/额度简述（如 "已用 42%" / "已用尽"）
 	QuotaPlan      string // 套餐名称（如 "免费版" / "订阅版"）
@@ -407,6 +408,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 	auth_state TEXT NOT NULL DEFAULT 'unauthenticated',
 	login_identity TEXT NOT NULL DEFAULT '',
 	login_email TEXT NOT NULL DEFAULT '',
+	login_password TEXT NOT NULL DEFAULT '',
 	mail_api_url TEXT NOT NULL DEFAULT '',
 	quota_summary TEXT NOT NULL DEFAULT '',
 	quota_plan TEXT NOT NULL DEFAULT '',
@@ -460,6 +462,7 @@ CREATE TABLE IF NOT EXISTS settings (
 		`ALTER TABLE accounts ADD COLUMN auth_state TEXT NOT NULL DEFAULT 'unauthenticated'`,
 		`ALTER TABLE accounts ADD COLUMN login_identity TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE accounts ADD COLUMN login_email TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE accounts ADD COLUMN login_password TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE accounts ADD COLUMN mail_api_url TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE accounts ADD COLUMN quota_summary TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE accounts ADD COLUMN quota_plan TEXT NOT NULL DEFAULT ''`,
@@ -1015,7 +1018,7 @@ func (s *Store) ListAccounts(f AccountFilter) ([]AccountEnv, error) {
 	query := fmt.Sprintf(`
 		SELECT
 			a.id, a.env_uid, a.platform_id, a.name, a.group_name,
-			a.auth_state, a.login_identity, a.login_email, a.mail_api_url,
+			a.auth_state, a.login_identity, a.login_email, a.login_password, a.mail_api_url,
 			a.quota_summary, a.quota_plan, a.quota_used_pct, a.quota_state, a.quota_reset_text, a.quota_extra_text, a.quota_updated_at,
 			a.archived, a.archived_at,
 			a.proxy_mode, a.proxy_id, a.session_seed, a.cookie_raw, a.cookie_synced,
@@ -1053,7 +1056,7 @@ func (s *Store) ListAccounts(f AccountFilter) ([]AccountEnv, error) {
 		var synced, archInt int
 		if err := rows.Scan(
 			&a.ID, &a.EnvUID, &a.PlatformID, &a.Name, &a.GroupName,
-			&a.AuthState, &a.LoginIdentity, &a.LoginEmail, &a.MailAPIURL,
+			&a.AuthState, &a.LoginIdentity, &a.LoginEmail, &a.LoginPassword, &a.MailAPIURL,
 			&a.QuotaSummary, &a.QuotaPlan, &a.QuotaUsedPct, &a.QuotaState, &a.QuotaResetText, &a.QuotaExtraText, &a.QuotaUpdatedAt,
 			&archInt, &a.ArchivedAt,
 			&a.ProxyMode, &a.ProxyID, &a.SessionSeed, &a.CookieRaw, &synced,
@@ -1093,11 +1096,16 @@ func (s *Store) CreateAccount(platformID, name, groupName, remark, cookieRaw, pr
 }
 
 func (s *Store) CreateAccountWithMail(platformID, name, groupName, remark, loginEmail, mailAPIURL, cookieRaw, proxyMode string, proxyID int64) (*AccountEnv, error) {
+	return s.CreateAccountWithCredentials(platformID, name, groupName, remark, loginEmail, "", mailAPIURL, cookieRaw, proxyMode, proxyID)
+}
+
+func (s *Store) CreateAccountWithCredentials(platformID, name, groupName, remark, loginEmail, loginPassword, mailAPIURL, cookieRaw, proxyMode string, proxyID int64) (*AccountEnv, error) {
 	platformID = strings.TrimSpace(platformID)
 	if platformID == "" {
 		platformID = DefaultPlatform
 	}
 	loginEmail = strings.TrimSpace(loginEmail)
+	loginPassword = strings.TrimSpace(loginPassword)
 	mailAPIURL = strings.TrimSpace(mailAPIURL)
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -1129,12 +1137,12 @@ func (s *Store) CreateAccountWithMail(platformID, name, groupName, remark, login
 	res, err := s.db.Exec(`
 		INSERT INTO accounts(
 			owner_id, env_uid, platform_id, name, group_name, auth_state,
-			login_identity, login_email, mail_api_url,
+			login_identity, login_email, login_password, mail_api_url,
 			proxy_mode, proxy_id, session_seed, cookie_raw, cookie_synced,
 			remark, ua_seed, fp_seed, created_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)`,
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)`,
 		DefaultOwner, envUID, platformID, name, groupName, authState,
-		loginEmail, loginEmail, mailAPIURL,
+		loginEmail, loginEmail, loginPassword, mailAPIURL,
 		proxyMode, proxyID, seed, cookieRaw,
 		strings.TrimSpace(remark), fpSeed, now,
 	)
@@ -1144,6 +1152,26 @@ func (s *Store) CreateAccountWithMail(platformID, name, groupName, remark, login
 	id, _ := res.LastInsertId()
 	s.InvalidateCache()
 	return s.GetAccount(id)
+}
+
+func (s *Store) UpdateAccountWithCredentials(id int64, name, groupName, remark, loginEmail, loginPassword, mailAPIURL, cookieRaw string, cookieChanged bool, proxyMode string, proxyID int64) error {
+	if err := s.UpdateAccount(id, name, groupName, remark, cookieRaw, cookieChanged, proxyMode, proxyID); err != nil {
+		return err
+	}
+	loginEmail = strings.TrimSpace(loginEmail)
+	loginPassword = strings.TrimSpace(loginPassword)
+	mailAPIURL = strings.TrimSpace(mailAPIURL)
+	_, err := s.db.Exec(`
+		UPDATE accounts
+		SET login_email = ?,
+		    login_password = ?,
+		    mail_api_url = ?,
+		    login_identity = CASE WHEN login_identity = '' AND ? <> '' THEN ? ELSE login_identity END
+		WHERE id = ? AND owner_id = ?`,
+		loginEmail, loginPassword, mailAPIURL, loginEmail, loginEmail, id, DefaultOwner,
+	)
+	s.InvalidateCache()
+	return err
 }
 
 func (s *Store) UpdateAccount(id int64, name, groupName, remark, cookieRaw string, cookieChanged bool, proxyMode string, proxyID int64) error {

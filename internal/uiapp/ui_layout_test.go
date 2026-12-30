@@ -404,3 +404,78 @@ func TestSettingsPageSingleScreenAlignmentAndEnvironmentPersistence(t *testing.T
 		t.Fatalf("settings bottom row overflows single 793px viewport after adding update card: ok=%v bottom=%.1f", okLast2, lastAfterUpd.Y+lastAfterUpd.H)
 	}
 }
+
+func TestCreateAndEditPasswordAccountDialogLayoutAndPersistence(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	app := NewAppUI(st, "0.0.2")
+	defer app.Shutdown()
+
+	tt := ui.NewTester(app.View, 1305, 793)
+
+	// 1. 打开新增账号弹窗，粘贴「邮箱----密码----接码网址」与「邮箱----密码」混合格式，验证自动识别计数与落库
+	app.openCreateAccountDialog()
+	tt.Frame()
+	app.dlg.createAutoAssign.Set(false)
+	app.dlg.createCookie.Set(strings.Join([]string{
+		"demo_pw01@example.com----Demo#102030aA!----https://mail-gateway.example.com/a/demo_pw01@example.com",
+		"demo_pw02@example.com----Demo#405060bB!",
+		"demo_otp3@example.com----http://mail.example.com/api/controller.php?username=demo_otp3@example.com&password=tok",
+	}, "\n"))
+	tt.Frame()
+
+	if _, okBadge := tt.Find("已识别 3 个账号（2 个优先密码登录）"); !okBadge {
+		t.Fatalf("expected live password recognition count badge in create dialog, texts=%v", tt.Texts())
+	}
+
+	tt.Click("只创建 (3)")
+	tt.Frame()
+
+	accs, err := st.ListAccounts(store.AccountFilter{PlatformID: "muse"})
+	if err != nil || len(accs) != 3 {
+		t.Fatalf("expected 3 created accounts, got len=%d err=%v", len(accs), err)
+	}
+	if accs[0].LoginEmail != "demo_pw01@example.com" || accs[0].LoginPassword != "Demo#102030aA!" || accs[0].MailAPIURL != "https://mail-gateway.example.com/a/demo_pw01@example.com" {
+		t.Fatalf("acc[0] credentials mismatch: %+v", accs[0])
+	}
+	if accs[1].LoginEmail != "demo_pw02@example.com" || accs[1].LoginPassword != "Demo#405060bB!" || accs[1].MailAPIURL != "" {
+		t.Fatalf("acc[1] credentials mismatch: %+v", accs[1])
+	}
+	if accs[2].LoginEmail != "demo_otp3@example.com" || accs[2].LoginPassword != "" || accs[2].MailAPIURL == "" {
+		t.Fatalf("acc[2] credentials mismatch: %+v", accs[2])
+	}
+
+	// 2. 打开编辑账号弹窗，校验新增的「登录邮箱」「登录密码」「接码网址」与上下控件严格零重叠，且修改可持久化
+	app.openEditAccountDialog(accs[0])
+	tt.Frame()
+
+	emailRect, okEm := tt.Find("登录邮箱")
+	pwRect, okPw := tt.Find("登录密码")
+	mailURLRect, okUrl := tt.Find("接码网址")
+	saveRect, okSave := tt.Find("保存")
+	if !okEm || !okPw || !okUrl || !okSave {
+		t.Fatalf("missing controls in edit dialog: email=%v pw=%v url=%v save=%v", okEm, okPw, okUrl, okSave)
+	}
+	if emailRect.X+emailRect.W > pwRect.X {
+		t.Fatalf("edit email overlaps edit password: emailEnd=%.1f pwX=%.1f", emailRect.X+emailRect.W, pwRect.X)
+	}
+	if emailRect.Y+emailRect.H >= mailURLRect.Y {
+		t.Fatalf("credentials row overlaps mail URL field: emailBottom=%.1f urlY=%.1f", emailRect.Y+emailRect.H, mailURLRect.Y)
+	}
+	if saveRect.Y+saveRect.H > 790 {
+		t.Fatalf("edit dialog save button clipped outside 793px viewport: bottom=%.1f", saveRect.Y+saveRect.H)
+	}
+
+	app.dlg.editPassword.Set("Updated#998877zZ!")
+	tt.Click("保存")
+	tt.Frame()
+
+	reloaded, err := st.GetAccount(accs[0].ID)
+	if err != nil || reloaded.LoginPassword != "Updated#998877zZ!" {
+		t.Fatalf("expected updated password persisted, got %+v err=%v", reloaded, err)
+	}
+}

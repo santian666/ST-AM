@@ -1397,7 +1397,7 @@ func (a *AppUI) renderPlatformAccountsColumn() {
 						ids := a.selectedAccountIDs()
 						if len(ids) > 0 {
 							a.envMgr.StartAutoLogin(ids, ids[0])
-							a.toast(fmt.Sprintf("已启动 %d 个账号自动接码登录", len(ids)))
+							a.toast(fmt.Sprintf("已启动 %d 个账号自动登录（带密码优先，失败接码兜底）", len(ids)))
 						}
 					})
 					ui.Button("测额").Style(styleCompactBtn).Disabled(func() bool { return a.accChosen.Len() == 0 }).OnClick(func() {
@@ -1687,7 +1687,7 @@ func (a *AppUI) renderPlatformAccountsColumn() {
 							}
 						}
 						return fmt.Sprintf("登录(%d)", cnt)
-					}).Style(styleCompactBtn).Tooltip("并发自动填邮并接码登录未登录账号").OnClick(func() {
+					}).Style(styleCompactBtn).Tooltip("并发自动登录未登录账号（带密码优先密码登录，失败自动接码兜底）").OnClick(func() {
 						var ids []int64
 						for _, r := range a.accountRows.Peek() {
 							if r.Env.AuthState != store.AuthAuthenticated && r.Env.LoginEmail != "" && !r.LoginProg.Active {
@@ -1696,7 +1696,7 @@ func (a *AppUI) renderPlatformAccountsColumn() {
 						}
 						if len(ids) > 0 {
 							a.envMgr.StartAutoLogin(ids, a.activeAccID.Peek())
-							a.toast(fmt.Sprintf("已并发启动 %d 个账号自动接码登录", len(ids)))
+							a.toast(fmt.Sprintf("已并发启动 %d 个账号自动登录", len(ids)))
 						}
 					})
 				})
@@ -1819,7 +1819,7 @@ func (a *AppUI) renderRightAccountDialogStage() {
 
 				ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
 					if !isAuthed && acc.LoginEmail != "" && !prog.Active {
-						ui.PrimaryButton("自动登录").Style(styleCompactBtn).Tooltip("自动输入绑定邮箱并接收验证码完成登录").OnClick(func() {
+						ui.PrimaryButton("自动登录").Style(styleCompactBtn).Tooltip("优先使用密码自动登录，无密码或失败时自动邮箱接码验证").OnClick(func() {
 							a.envMgr.StartAutoLogin([]int64{acc.ID}, acc.ID)
 						})
 					}
@@ -2098,8 +2098,8 @@ func formatAccountIdentityLine(r AccountRow, isAuthed bool) string {
 	if acc.Remark != "" {
 		return "待登录 · " + acc.Remark
 	}
-	if acc.MailAPIURL != "" {
-		return "右键可自动填邮接码登录"
+	if acc.LoginPassword != "" || acc.MailAPIURL != "" {
+		return "点击自动登录完成验证"
 	}
 	return "点击在右侧登录或导入 Cookie"
 }
